@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>삼식이네 출퇴근</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 20px; background: #f6f3ee; color: #221f1c; font: 17px/1.5 system-ui, sans-serif; text-align: center; }
+  main { max-width: 420px; margin: 0 auto; }
+  h1 { font-size: 18px; margin: 0 0 20px; color: #6d665e; }
+  button, input { font: inherit; border-radius: 12px; border: 1px solid #cfc8bd; background: #fff; color: inherit; }
+  button { width: 100%; padding: 16px; cursor: pointer; margin-top: 12px; }
+  button:disabled { opacity: .45; }
+  #msg { padding: 36px 16px; border-radius: 16px; background: #fff; font-size: 24px; font-weight: 700; }
+  #msg.in { background: #1f6f4a; color: #fff; }
+  #msg.out { background: #9a3b2e; color: #fff; }
+  #msg.bad { background: #f8e0dc; font-size: 18px; }
+  input[type=password] { width: 100%; padding: 14px; margin: 16px 0 12px; text-align: center; letter-spacing: .4em; }
+  #form label { display: block; text-align: left; font-size: 14px; background: #fff; border-radius: 12px; padding: 12px 14px; }
+  .note { font-size: 13px; color: #6d665e; margin-top: 22px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>삼식이네 출퇴근</h1>
+  <div id="msg" role="status" aria-live="polite">잠시만요…</div>
+  <div id="form" hidden>
+    <input id="pin" type="password" inputmode="numeric" maxlength="4" placeholder="개인번호 4자리" autocomplete="off">
+    <label>
+      <input id="consent" type="checkbox">
+      <b>위치 확인 동의</b><br>
+      QR을 찍어 출근·퇴근하는 순간에만 내 위치를 확인합니다. 따라다니며 추적하지 않습니다.
+      기록에는 시각, 가게까지의 거리, 위치 오차만 남고 좌표는 남기지 않습니다.
+      근무시간과 급여 계산에만 쓰며 사장님만 봅니다. 동의하지 않으면 사장님께 말해 주세요. 다른 방법으로 기록합니다.
+    </label>
+    <button id="register">이 휴대폰 등록</button>
+  </div>
+  <button id="retry" hidden>다시 시도</button>
+  <button id="setStore" hidden>지금 위치를 가게 위치로 저장 (사장님)</button>
+  <p class="note">위치 허용을 물으면 "허용"을 눌러 주세요. 항상 휴대폰 카메라로 QR을 찍어 주세요.</p>
+</main>
+<script>
+// 배포할 때 구글에서 받은 웹 앱 주소(…/exec)를 여기에 넣는다.
+var SERVER_URL = 'https://script.google.com/macros/s/AKfycbwvDAwhDMT-P3SpN1y4C3KmlFBgpbUuD5VxJchg9FI4-0R2Fybf4CURqmayJX2GE5Ze/exec';
+
+var $ = function (id) { return document.getElementById(id); };
+var key = new URLSearchParams(location.search).get('k') || '';
+
+function store(k, v) {
+  try {
+    if (v === undefined) return localStorage.getItem(k) || '';
+    localStorage.setItem(k, v);
+  } catch (e) { return ''; }
+}
+
+function show(text, kind) {
+  $('msg').textContent = text;
+  $('msg').className = kind || '';
+}
+
+function send(body) {
+  body.k = key;
+  // text/plain 으로 보내야 구글 서버가 사전확인(preflight) 없이 받는다.
+  return fetch(SERVER_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify(body)
+  }).then(function (r) { return r.json(); });
+}
+
+function locate() {
+  return new Promise(function (resolve, reject) {
+    if (!navigator.geolocation) return reject({ code: 0 });
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true, timeout: 20000, maximumAge: 0
+    });
+  });
+}
+
+function askRegister(text) {
+  show(text || '처음 한 번만 등록해 주세요');
+  $('form').hidden = false;
+}
+
+// action 'scan' = 출근/퇴근 자동 기록, 'setStore' = 가게 위치 저장
+function run(action) {
+  $('retry').hidden = true;
+  $('setStore').disabled = true;
+  show('위치 확인 중…');
+  locate().then(function (pos) {
+    show('기록하는 중…');
+    return send({
+      action: action, token: store('token'),
+      lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy
+    }).then(function (res) {
+      if (res.code === 'unknown') return askRegister();
+      $('setStore').hidden = !res.owner;
+      show(res.message, !res.ok ? 'bad' : res.type === '출근' ? 'in' : res.type === '퇴근' ? 'out' : '');
+      // 새로고침이나 탭 복원으로 또 찍히지 않게, 기록한 뒤에는 주소에서 코드를 지운다.
+      if (res.ok && action === 'scan') history.replaceState(null, '', location.pathname);
+      if (!res.ok) $('retry').hidden = false;
+    }, function () {
+      show('전송하지 못했어요. 인터넷 확인 후 다시 시도해 주세요.', 'bad');
+      $('retry').hidden = false;
+    });
+  }, function (err) {
+    show(err.code === 1
+      ? '위치 권한이 꺼져 있어요. 휴대폰 설정에서 이 브라우저의 위치를 허용해 주세요.'
+      : '위치를 못 잡았어요. 위치(GPS)를 켜고 다시 시도해 주세요.', 'bad');
+    $('retry').hidden = false;
+  }).then(function () { $('setStore').disabled = false; });
+}
+
+$('register').onclick = function () {
+  var pin = $('pin').value.trim();
+  if (!/^\d{4}$/.test(pin)) return show('개인번호 4자리를 넣어 주세요', 'bad');
+  if (!$('consent').checked) return show('위치 확인 동의에 체크해 주세요', 'bad');
+  $('register').disabled = true;
+  send({ action: 'register', pin: pin, consent: true }).then(function (res) {
+    if (!res.ok) return show(res.message, 'bad');
+    store('token', res.token);
+    if (store('token') !== res.token) {
+      return show('이 화면에서는 저장이 안 돼요. 크롬이나 사파리로 다시 열어 주세요.', 'bad');
+    }
+    $('form').hidden = true;
+    run('scan');
+  }, function () {
+    show('전송하지 못했어요. 인터넷 확인 후 다시 눌러 주세요.', 'bad');
+  }).then(function () { $('register').disabled = false; });
+};
+$('retry').onclick = function () { run('scan'); };
+$('setStore').onclick = function () {
+  if (confirm('지금 있는 곳을 가게 위치로 저장할까요?')) run('setStore');
+};
+
+if (!SERVER_URL) {
+  show('아직 서버 주소가 설정되지 않았어요.', 'bad');
+} else if (!key) {
+  show('가게에 붙은 QR을 찍어 주세요.', 'bad');
+} else if (!store('token')) {
+  askRegister();
+} else {
+  run('scan');
+}
+</script>
+</body>
+</html>
