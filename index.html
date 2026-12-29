@@ -20,6 +20,9 @@
   input[type=password] { width: 100%; padding: 14px; margin: 16px 0 12px; text-align: center; letter-spacing: .4em; }
   #form label { display: block; text-align: left; font-size: 14px; background: #fff; border-radius: 12px; padding: 12px 14px; }
   .note { font-size: 13px; color: #6d665e; margin-top: 22px; }
+  #notes { margin-top: 16px; padding: 18px 16px; border-radius: 16px; background: #fff3c4; border: 2px solid #e0b400; text-align: left; }
+  #notes h2 { font-size: 15px; margin: 0 0 8px; }
+  #notes p { font-size: 22px; font-weight: 700; margin: 8px 0; white-space: pre-wrap; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -27,6 +30,11 @@
 <main>
   <h1>삼식이네 출퇴근</h1>
   <div id="msg" role="status" aria-live="polite">잠시만요…</div>
+  <div id="notes" hidden>
+    <h2>📢 사장님이 전하는 말</h2>
+    <div id="noteList"></div>
+    <button id="ack">확인했어요</button>
+  </div>
   <div id="form" hidden>
     <input id="pin" type="password" inputmode="numeric" maxlength="4" placeholder="개인번호 4자리" autocomplete="off">
     <label>
@@ -80,6 +88,20 @@ function locate() {
   });
 }
 
+var pending = [];
+function showNotes(notes) {
+  pending = notes || [];
+  $('noteList').textContent = '';
+  pending.forEach(function (n) {
+    var p = document.createElement('p');
+    p.textContent = n.text;
+    $('noteList').appendChild(p);
+  });
+  $('notes').hidden = !pending.length;
+  $('ack').disabled = false;
+  $('ack').textContent = '확인했어요';
+}
+
 function askRegister(text) {
   show(text || '처음 한 번만 등록해 주세요');
   $('form').hidden = false;
@@ -98,6 +120,7 @@ function run(action) {
     }).then(function (res) {
       if (res.code === 'unknown') return askRegister();
       $('setStore').hidden = !res.owner;
+      showNotes(res.notes);
       show(res.message, !res.ok ? 'bad' : res.type === '출근' ? 'in' : res.type === '퇴근' ? 'out' : '');
       // 새로고침이나 탭 복원으로 또 찍히지 않게, 기록한 뒤에는 주소에서 코드를 지운다.
       if (res.ok && action === 'scan') history.replaceState(null, '', location.pathname);
@@ -130,6 +153,16 @@ $('register').onclick = function () {
   }, function () {
     show('전송하지 못했어요. 인터넷 확인 후 다시 눌러 주세요.', 'bad');
   }).then(function () { $('register').disabled = false; });
+};
+$('ack').onclick = function () {
+  $('ack').disabled = true;
+  send({ action: 'ack', token: store('token'), notes: pending }).then(function (res) {
+    if (!res.ok) throw new Error();
+    $('ack').textContent = '확인 완료';
+  }).catch(function () {
+    $('ack').disabled = false;
+    $('ack').textContent = '전송 실패 - 다시 눌러 주세요';
+  });
 };
 $('retry').onclick = function () { run('scan'); };
 $('setStore').onclick = function () {
